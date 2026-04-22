@@ -65,10 +65,10 @@ class HunavEvaluatorNode(Node):
         )
 
         self.agent_sub = self.create_subscription(
-            Agents, "human_states", self.human_callback, 1
+            Agents, "task_generator_node/human_states", self.human_callback, 1
         )
         self.robot_sub = self.create_subscription(
-            Agent, "robot_states", self.robot_callback, 1
+            Agent, "task_generator_node/robot_states", self.robot_callback, 1
         )
 
     def recording_service_start(
@@ -175,6 +175,28 @@ class HunavEvaluatorNode(Node):
             if len(metric) > 1:
                 self.metrics_lists[m] = metric[1]
 
+        # Record robot path (x, y, yaw) so it can be redrawn later
+        self.metrics_lists["robot_x"] = [
+            r.position.position.x for r in self.robot_list
+        ]
+        self.metrics_lists["robot_y"] = [
+            r.position.position.y for r in self.robot_list
+        ]
+        self.metrics_lists["robot_yaw"] = [r.yaw for r in self.robot_list]
+
+        # Record goal position (constant per episode, broadcast to all steps)
+        if self.robot_goal is not None:
+            gx = self.robot_goal.pose.position.x
+            gy = self.robot_goal.pose.position.y
+        elif self.robot_list and self.robot_list[0].goals:
+            gx = self.robot_list[0].goals[0].position.x
+            gy = self.robot_list[0].goals[0].position.y
+        else:
+            gx, gy = float("nan"), float("nan")
+        n = len(self.robot_list)
+        self.metrics_lists["goal_x"] = [gx] * n
+        self.metrics_lists["goal_y"] = [gy] * n
+
         rclpy.logging.get_logger("hunav_evaluator").info(
             f"Metrics computed: {self.metrics_to_compute.keys()}"
         )
@@ -264,6 +286,11 @@ class HunavEvaluatorNode(Node):
         # add extension if it does not have it
 
         file_was_created = os.path.exists(result_file)
+
+        parent_dir = os.path.dirname(result_file)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+
         # be sure thath the parent directory exists
         os.makedirs(os.path.dirname(result_file), exist_ok=True)
 
@@ -275,7 +302,24 @@ class HunavEvaluatorNode(Node):
         df_metrics.to_csv(result_file, mode="a", header=not file_was_created)
         # open and write the second file (metric for each step)
 
-        df_steps = pd.DataFrame(self.metrics_lists)
+        ref_len = len(self.metrics_lists.get("time_stamps", []))
+
+        aligned_lists = {}
+        for key, val in self.metrics_lists.items():
+            if not isinstance(val, list):
+                # scalar value: broadcast to full length
+                aligned_lists[key] = [val] * ref_len
+            elif len(val) == ref_len:
+                # correct length: use as-is
+                aligned_lists[key] = val
+            elif len(val) == 0:
+                # empty (no agents): fill with NaN
+                aligned_lists[key] = [float('nan')] * ref_len
+            else:
+                # wrong length: pad with NaN or truncate
+                padded = list(val) + [float('nan')] * (ref_len - len(val))
+                aligned_lists[key] = padded[:ref_len]
+        df_steps = pd.DataFrame(aligned_lists)
         df_steps.index.name = "time_stamps"
         # save the steps to a CSV file
         steps_csv_file = result_file.replace(

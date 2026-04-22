@@ -58,6 +58,11 @@ def agent_distance(agent: Agent, agent1: Agent):
     )
 
 
+def _has_agents(agents: List[Agents]) -> bool:
+    """Returns True if any timestep has at least one agent."""
+    return any(len(a.agents) > 0 for a in agents)
+
+
 def get_group_center(agents_i: List[Agent], group_id: int, distance: float) -> Pose:
     """
     Computes the center of a group of agents at a specified distance from their current positions.
@@ -172,22 +177,20 @@ def cumulative_heading_changes(agents: List[Agents], robot: List[Agent]) -> List
 
 
 def avg_closest_person(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """
-    Computes the average distance to the closest person for each robot.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the average distance to the closest person
-        and a list of minimum distances for each robot.
-    """
+    # Guard: no pedestrians present
+    if not _has_agents(agents):
+        rclpy.logging.get_logger("hunav_evaluator").warn(
+            "avg_closest_person: no agents present, returning N/A"
+        )
+        return [float('nan'), []]
+
     min_dist_list = []
     avg_dist = 0
     for i in range(len(robot)):
         min_dist = np.inf
         for agent in agents[i].agents:
             d = agent_distance(robot[i], agent)
-            min_dist = max(min(min_dist, d), 0.0)  # Ensure non-negative distance
+            min_dist = max(min(min_dist, d), 0.0)
         if len(agents[i].agents) > 0:
             avg_dist += min_dist
             min_dist_list.append(min_dist)
@@ -200,22 +203,23 @@ def avg_closest_person(agents: List[Agents], robot: List[Agent]) -> List[float]:
 
 
 def minimum_distance_to_people(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """
-    Computes the minimum distance to any person for each robot.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the minimum distance to any person for each robot.
-    """
-    min_distance = list()
+    # Guard: no pedestrians present
+    if not _has_agents(agents):
+        rclpy.logging.get_logger("hunav_evaluator").warn(
+            "minimum_distance_to_people: no agents present, returning inf"
+        )
+        return [float('inf')]
 
+    min_distance = list()
     for i in range(len(robot)):
         for agent in agents[i].agents:
             d = agent_distance(robot[i], agent)
-            min_distance.append(max(d, 0.0))  # Ensure non-negative distance
-    min_dist = min(min_distance)
+            min_distance.append(max(d, 0.0))
 
+    if not min_distance:
+        return [float('inf')]
+
+    min_dist = min(min_distance)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Minimum_distance_to_people: {min_dist:.2f} m"
     )
@@ -223,16 +227,14 @@ def minimum_distance_to_people(agents: List[Agents], robot: List[Agent]) -> List
 
 
 def maximum_distance_to_people(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """
-    Computes the maximum distance to any person for each robot.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the maximum distance to any person for each robot.
-    """
-    max_distance = list()
+    # Guard: no pedestrians present
+    if not _has_agents(agents):
+        rclpy.logging.get_logger("hunav_evaluator").warn(
+            "maximum_distance_to_people: no agents present, returning nan"
+        )
+        return [float('nan')]
 
+    max_distance = list()
     for i in range(len(robot)):
         for agent in agents[i].agents:
             max_distance.append(
@@ -241,28 +243,22 @@ def maximum_distance_to_people(agents: List[Agents], robot: List[Agent]) -> List
                 - agent.radius
             )
 
+    if not max_distance:
+        return [float('nan')]
+
     max_dist = max(max_distance)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Maximum_distance_to_people: {max_dist:.2f} m"
     )
-
     return [max_dist]
 
 
 def space_intrusions(
     agents: List[Agents], robot: List[Agent], k: SpaceType
 ) -> Tuple[float, List[int]]:
-    """
-    This function calculates the percentage of time the robot intrudes into
-    the intimate, personal, or social space of other agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-        k (SpaceType): The type of space to check for intrusions (intimate, personal, social).
-    Returns:
-        Tuple[float, List[int]]: A tuple containing the percentage of space intrusions
-        and a list indicating which robots had intrusions (1 for intrusion, 0 for no intrusion).
-    """
+    # Guard: no pedestrians → 0% intrusion
+    if not _has_agents(agents):
+        return 0.0, [0] * len(robot)
 
     space_intrusions = 0
     space_intrusions_list = [0] * len(robot)
@@ -271,7 +267,7 @@ def space_intrusions(
         min_dist = np.inf
         for agent in agents[i].agents:
             d = agent_distance(robot[i], agent)
-            min_dist = max(min(min_dist, d), 0.0)  # Ensure non-negative distance
+            min_dist = max(min(min_dist, d), 0.0)
         indicator = indicator_function_space(min_dist, k)
         if indicator:
             space_intrusions += 1
@@ -286,15 +282,6 @@ def space_intrusions(
 def intimate_space_intrusions(
     agents: List[Agents], robot: List[Agent]
 ) -> Tuple[float, List[int]]:
-    """
-    Computes the percentage of time the robot intrudes into the intimate space of other agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the percentage of intimate space intrusions
-        and a list indicating which robots had intrusions (1 for intrusion, 0 for no intrusion).
-    """
     percentage, slist = space_intrusions(agents, robot, SpaceType.INTIMATE)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Intimate_space_intrusions: {percentage:.2f} % of the total time"
@@ -305,15 +292,6 @@ def intimate_space_intrusions(
 def personal_space_intrusions(
     agents: List[Agents], robot: List[Agent]
 ) -> Tuple[float, List[int]]:
-    """
-    Computes the percentage of time the robot intrudes into the personal space of other agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the percentage of personal space intrusions
-        and a list indicating which robots had intrusions (1 for intrusion, 0 for no intrusion).
-    """
     percentage, slist = space_intrusions(agents, robot, SpaceType.PERSONAL)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Personal_space_intrusions: {percentage:.2f} % of the total time"
@@ -332,35 +310,22 @@ def social_space_intrusions(
 
 
 def detect_groups(agents: List[Agents]) -> List[int]:
-    """
-    Detects unique group IDs from the agents and returns a list of those IDs.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-    Returns:
-        List[int]: A list of unique group IDs found in the agents.
-    """
     group_ids = []
+    if not agents or len(agents[0].agents) == 0:
+        return group_ids
     for a in agents[0].agents:
         if a.group_id != -1 and ((a.group_id in group_ids) == False):
             group_ids.append(a.group_id)
-
     return group_ids
 
 
 def group_space_intrusions(
     agents: List[Agents], robot: List[Agent], k: SpaceType
 ) -> Tuple[float, List[int]]:
-    """
-    Computes the percentage of time the robot intrudes into the intimate, personal, or social space
-    of groups of agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-        k (SpaceType): The type of space to check for intrusions (intimate, personal, social).
-    Returns:
-        Tuple[float, List[int]]: A tuple containing the percentage of space intrusions
-        and a list indicating which robots had intrusions (1 for intrusion, 0 for no intrusion).
-    """
+    # Guard: no pedestrians → 0% intrusion
+    if not _has_agents(agents):
+        return [0.0]
+
     group_ids = detect_groups(agents)
     if len(group_ids) == 0:
         return [0.0]
@@ -376,7 +341,7 @@ def group_space_intrusions(
                 euclidean_distance(robot[i].position, group_center.position)
                 - robot[i].radius
             )
-            min_dist = max(min(min_dist, dist), 0.0)  # Ensure non-negative distance
+            min_dist = max(min(min_dist, dist), 0.0)
         indicator = indicator_function_space(min_dist, k)
         if indicator:
             space_intrusions += 1
@@ -391,15 +356,6 @@ def group_space_intrusions(
 def group_intimate_space_intrusions(
     agents: List[Agents], robot: List[Agent]
 ) -> List[float]:
-    """Computes the percentage of time the robot intrudes into the intimate space of groups of agents.
-
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the percentage of intimate space intrusions
-        and a list indicating which robots had intrusions (1 for intrusion, 0 for no intrusion).
-    """
     r = group_space_intrusions(agents, robot, SpaceType.INTIMATE)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Group_intimate_space_intrusions: {r[0]:.2f} % of the total time"
@@ -410,14 +366,6 @@ def group_intimate_space_intrusions(
 def group_personal_space_intrusions(
     agents: List[Agents], robot: List[Agent]
 ) -> List[float]:
-    """Computes the percentage of time the robot intrudes into the personal space of groups of agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the percentage of personal space intrusions
-        and a list indicating which robots had intrusions (1 for intrusion, 0 for no intrusion).
-    """
     r = group_space_intrusions(agents, robot, SpaceType.PERSONAL)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Group_personal_space_intrusions: {r[0]:.2f} % of the total time"
@@ -428,14 +376,6 @@ def group_personal_space_intrusions(
 def group_social_space_intrusions(
     agents: List[Agents], robot: List[Agent]
 ) -> List[float]:
-    """Computes the percentage of time the robot intrudes into the social space of groups of agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the percentage of social space intrusions
-        and a list indicating which robots had intrusions (1 for intrusion, 0 for no intrusion).
-    """
     r = group_space_intrusions(agents, robot, SpaceType.SOCIAL)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Group_social_space_intrusions: {r[0]:.2f} % of the total time"
@@ -443,96 +383,62 @@ def group_social_space_intrusions(
     return r
 
 
-# SEAN 2.0: Formalizing and Generating Social Situations for Robot Navigation
-# Nathan Tsoi, Alec Xiang, Peter Yu, Samuel S. Sohn, Greg Schwartz, Subashri Ramesh, Mohamed Hussein, Anjali W. Gupta, Mubbasir Kapadia, and Marynel Vázquez
-
-# The metrics Robot on Person Personal Distance Violation, Person on Robot Personal Distance Violation, Intimate Distance Violation and
-# Person on Robot Intimate Distance Violation have already been implemented in the Personal_space_intrusions function.
-# Instead of returning the number of times, it returns a percentage of distance violation.
-
-
+# SEAN 2.0
 def collisions(agents: List[Agents], robot: List[Agent]) -> List[int]:
-    """Computes the number of collisions between robots and persons based on their positions and velocities.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the number of robot collisions, person collisions,
-        and lists indicating which robots and persons had collisions (1 for collision, 0 for no collision).
-    """
     robot_coll_list = [0] * len(robot)
     person_coll_list = [0] * len(robot)
     robot_collisions = 0
     person_collisions = 0
 
+    # Guard: no pedestrians → no collisions
+    if not _has_agents(agents):
+        return robot_collisions, person_collisions, robot_coll_list, person_coll_list
+
     for i in range(len(robot)):
         for agent in agents[i].agents:
-
             if (
                 euclidean_distance(robot[i].position, agent.position)
                 - robot[i].radius
                 - agent.radius
                 < 0.02
             ):
-
-                # Robot's angle
                 nrx = (
                     robot[i].position.position.x - agent.position.position.x
                 ) * math.cos(agent.yaw) + (
                     robot[i].position.position.y - agent.position.position.y
-                ) * math.sin(
-                    agent.yaw
-                )
+                ) * math.sin(agent.yaw)
                 nry = -(
                     robot[i].position.position.x - agent.position.position.x
                 ) * math.sin(agent.yaw) + (
                     robot[i].position.position.y - agent.position.position.y
-                ) * math.cos(
-                    agent.yaw
-                )
+                ) * math.cos(agent.yaw)
                 alpha = math.atan2(nry, nrx)
 
-                # Agent's angle
                 nrx = (
                     agent.position.position.x - robot[i].position.position.x
                 ) * math.cos(robot[i].yaw) + (
                     agent.position.position.y - robot[i].position.position.y
-                ) * math.sin(
-                    robot[i].yaw
-                )
+                ) * math.sin(robot[i].yaw)
                 nry = -(
                     agent.position.position.x - robot[i].position.position.x
                 ) * math.sin(robot[i].yaw) + (
                     agent.position.position.y - robot[i].position.position.y
-                ) * math.cos(
-                    robot[i].yaw
-                )
+                ) * math.cos(robot[i].yaw)
                 alpha2 = math.atan2(nrx, nry)
 
                 if abs(alpha) < abs(alpha2) and robot[i].linear_vel > agent.linear_vel:
                     robot_collisions += 1
                     robot_coll_list[i] = 1
-                elif (
-                    abs(alpha) > abs(alpha2) and robot[i].linear_vel < agent.linear_vel
-                ):
+                elif abs(alpha) > abs(alpha2) and robot[i].linear_vel < agent.linear_vel:
                     person_collisions += 1
                     person_coll_list[i] = 1
-                elif (
-                    abs(alpha) < abs(alpha2) and robot[i].linear_vel < agent.linear_vel
-                ):
-                    # person_collision += 1
+                elif abs(alpha) < abs(alpha2) and robot[i].linear_vel < agent.linear_vel:
                     robot_collisions += 1
                     robot_coll_list[i] = 1
-                elif (
-                    abs(alpha) > abs(alpha2) and robot[i].linear_vel > agent.linear_vel
-                ):
-                    # robot_collision += 1
+                elif abs(alpha) > abs(alpha2) and robot[i].linear_vel > agent.linear_vel:
                     person_collisions += 1
                     person_coll_list[i] = 1
-                elif (
-                    abs(alpha) == abs(alpha2)
-                    and robot[i].linear_vel == agent.linear_vel
-                ):
+                elif abs(alpha) == abs(alpha2) and robot[i].linear_vel == agent.linear_vel:
                     robot_collisions += 1
                     person_collisions += 1
                     robot_coll_list[i] = 1
@@ -542,13 +448,6 @@ def collisions(agents: List[Agents], robot: List[Agent]) -> List[int]:
 
 
 def robot_on_person_collision(agents: List[Agents], robot: List[Agent]) -> List[int]:
-    """Computes the number of collisions between the robot and persons.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the number of robot collisions with persons and a list indicating which robots had collisions (1 for collision, 0 for no collision).
-    """
     collision = collisions(agents, robot)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Robot_on_person_collision: {collision[0]} times"
@@ -557,14 +456,6 @@ def robot_on_person_collision(agents: List[Agents], robot: List[Agent]) -> List[
 
 
 def person_on_robot_collision(agents: List[Agents], robot: List[Agent]) -> List[int]:
-    """Computes the number of collisions between persons and the robot.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[int]: A list containing the number of person collisions with the robot and a list indicating which robots had collisions (1 for collision, 0 for no collision).
-    """
-
     collision = collisions(agents, robot)
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Person_on_robot_collision: {collision[1]} times"
@@ -573,20 +464,12 @@ def person_on_robot_collision(agents: List[Agents], robot: List[Agent]) -> List[
 
 
 def time_not_moving(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the total time the robot is not moving based on its linear and angular velocities.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the total time the robot is not moving in seconds and a list indicating which robots are not moving (1 for not moving, 0 for moving).
-    """
-
     not_moving = [0] * len(robot)
     time_step = total_time(agents, robot)[0] / len(agents)
 
     count = 0
     for index, r in enumerate(robot):
-        if r.linear_vel < 0.01 and abs(r.angular_vel < 0.02):
+        if r.linear_vel < 0.01 and abs(r.angular_vel) < 0.02:  # fixed: was abs(r.angular_vel < 0.02)
             count = count + 1
             not_moving[index] = 1
     time_stopped = time_step * count
@@ -597,31 +480,29 @@ def time_not_moving(agents: List[Agents], robot: List[Agent]) -> List[float]:
 
 
 def goal_reached(agents: List[Agents], robot: List[Agent]) -> List[bool]:
-    """Checks if the robot has reached its goal based on the distance to the goal.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-        Returns:
-        List[bool]: A list containing a boolean indicating whether the robot has reached its goal.
+    """Check whether the robot actually reached any of its goals.
+
+    Uses the raw euclidean distance (without subtracting goal_radius) and a
+    tight threshold so that near-misses or timeouts are not counted as
+    successes.  The tolerance is the larger of ``goal_radius`` and a hard
+    floor of 0.5 m to avoid the previous false-positive behaviour where
+    ``goal_radius`` (often 1.0 m) was *subtracted* from the distance,
+    effectively declaring success from 1.3 m away.
     """
-    mind = 0.3
-    if len(robot[-1].goals):
-        for g in robot[-1].goals:
-            dist = euclidean_distance(robot[-1].position, g) - robot[-1].goal_radius
-            if dist < mind:
-                return [True]
+    if not robot or not robot[-1].goals:
+        return [False]
+
+    goal_radius = robot[-1].goal_radius if robot[-1].goal_radius > 0 else 0.5
+    tolerance = max(goal_radius, 0.5)
+
+    for g in robot[-1].goals:
+        dist = euclidean_distance(robot[-1].position, g)
+        if dist <= tolerance:
+            return [True]
     return [False]
 
 
 def final_goal_distance(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """
-    Computes the distance from the robot's final position to its goal.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the minimum distance to the goal for the robot.
-    """
     min_dist = np.inf
     if len(robot[-1].goals):
         for g in robot[-1].goals:
@@ -631,42 +512,23 @@ def final_goal_distance(agents: List[Agents], robot: List[Agent]) -> List[float]
 
 
 def minimum_goal_distance(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the minimum distance from the robot's position to any of its goals.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the minimum distance to any goal for the robot.
-    """
     min_dist = np.inf
     for r in robot:
         if len(r.goals):
             for g in r.goals:
                 dist = euclidean_distance(r.position, g)
-                min_dist = max(min(min_dist, dist), 0.0)  # Ensure non-negative distance
+                min_dist = max(min(min_dist, dist), 0.0)
     return [min_dist]
 
 
-# SocNavBench: A Grounded Simulation Testing Framework for Evaluating Social Navigation
-# ABHIJAT BISWAS, ALLAN WANG, GUSTAVO SILVERA, AARON STEINFELD, and HENNY AD-MONI, Carnegie Mellon University
-
-
+# SocNavBench
 def avg_robot_linear_speed(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the average robot linear speed based on the robot's linear velocities.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the average robot speed and a list of individual speeds.
-    """
     speed_list = []
     speed = 0
     for r in robot:
         speed_list.append(r.linear_vel)
         speed += r.linear_vel
-
     speed = speed / len(robot)
-
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Average_robot_speed: {speed:.2f} m/s"
     )
@@ -674,21 +536,12 @@ def avg_robot_linear_speed(agents: List[Agents], robot: List[Agent]) -> List[flo
 
 
 def avg_robot_angular_speed(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the average robot angular speed based on the robot's angular velocities.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the average robot angular speed and a list of individual angular speeds.
-    """
     speed_list = []
     speed = 0
     for r in robot:
         speed_list.append(r.angular_vel)
         speed += np.abs(r.angular_vel)
-
     speed = speed / len(robot)
-
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Average_robot_angular_speed: {speed:.2f} rad/s"
     )
@@ -696,13 +549,6 @@ def avg_robot_angular_speed(agents: List[Agents], robot: List[Agent]) -> List[fl
 
 
 def avg_acceleration(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the average robot acceleration based on the robot's linear velocities.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the average robot acceleration and a list of individual acceleration values.
-    """
     acceleration = 0
     acceleration_list = [0.0]
     for i in range(len(robot) - 1):
@@ -716,9 +562,7 @@ def avg_acceleration(agents: List[Agents], robot: List[Agent]) -> List[float]:
             acceleration_list.append(accel)
         else:
             acceleration_list.append(0.0)
-
     acceleration = acceleration / len(robot)
-
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Average_robot_acceleration: {acceleration:.5f} m/s^2"
     )
@@ -726,13 +570,6 @@ def avg_acceleration(agents: List[Agents], robot: List[Agent]) -> List[float]:
 
 
 def avg_overacceleration(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the average robot jerk (over-acceleration) based on the robot's linear velocities.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the average robot jerk (over-acceleration) and a list of individual jerk values.
-    """
     jerk = 0
     jerk_list = [0.0]
     for i in range(len(robot) - 1):
@@ -747,41 +584,36 @@ def avg_overacceleration(agents: List[Agents], robot: List[Agent]) -> List[float
             jerk_list.append(acceleration / dt)
         else:
             jerk_list.append(0.0)
-
     jerk = jerk / len(robot)
-
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Average_robot_jerk(over_acceleration): {jerk:.5f} m/s^3"
     )
     return [jerk, jerk_list]
 
 
-# Learning a Group-Aware Policy for Robot Navigation
-# Kapil Katyal ∗1,2 , Yuxiang Gao ∗2 , Jared Markowitz 1 , Sara Pohland 3 , Corban Rivera 1 , I-Jeng Wang 1 , Chien-Ming Huang 2
-
-
 def avg_pedestrian_velocity(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the average speed of pedestrians in the environment.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the average pedestrian speed and a list of individual pedestrian speeds.
-    """
+    # Guard: no pedestrians present
+    if not _has_agents(agents):
+        rclpy.logging.get_logger("hunav_evaluator").warn(
+            "avg_pedestrian_velocity: no agents present, returning 0.0"
+        )
+        return [0.0, [0.0] * len(agents)]
+
     speed = 0
     speed_list = []
+    total_agents = 0
     for i in range(len(agents)):
         speed2 = 0.0
         for agent in agents[i].agents:
             speed += agent.linear_vel
             speed2 += agent.linear_vel
+            total_agents += 1
         if len(agents[i].agents) > 0:
             speed_list.append(speed2 / len(agents[i].agents))
         else:
             speed_list.append(0.0)
 
-    speed = speed / (len(agents) * len(agents[0].agents))
-
+    speed = speed / total_agents if total_agents > 0 else 0.0  # fixed: was dividing by len(agents[0].agents) which crashes if 0
     rclpy.logging.get_logger("hunav_evaluator").debug(
         f"Average_Pedestrian_speed: {speed:.2f} m/s"
     )
@@ -789,6 +621,13 @@ def avg_pedestrian_velocity(agents: List[Agents], robot: List[Agent]) -> List[fl
 
 
 def avg_closest_pedestrian_velocity(agents, robot):
+    # Guard: no pedestrians present
+    if not _has_agents(agents):
+        rclpy.logging.get_logger("hunav_evaluator").warn(
+            "avg_closest_pedestrian_velocity: no agents present, returning 0.0"
+        )
+        return [0.0, [0.0] * len(robot)]
+
     speed = 0
     speed_list = []
     for i in range(len(robot)):
@@ -801,7 +640,6 @@ def avg_closest_pedestrian_velocity(agents, robot):
                 closest = agent
                 if min_dist < 0.0:
                     min_dist = 0.0
-
         speed += closest.linear_vel
         speed_list.append(closest.linear_vel)
     if len(robot) > 0:
@@ -817,18 +655,11 @@ def avg_pedestrian_angle(agents, robot):
 
 
 # metrics based on social force model
-
-
-# cumulative modulus of the social force provoked
-# by the robot in the agents
 def social_force_on_agents(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the cumulative modulus of the social force provoked by the robot in the agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the cumulative social force and a list of individual social forces for each robot.
-    """
+    # Guard: no pedestrians → force is 0
+    if not _has_agents(agents):
+        return [0.0, [0.0] * len(robot)]
+
     sfm = SFM()
     sf = 0.0
     sf_list = []
@@ -839,16 +670,11 @@ def social_force_on_agents(agents: List[Agents], robot: List[Agent]) -> List[flo
     return [sf, sf_list]
 
 
-# cumulative modulus of the social force provoked
-# by the agents in the robot
 def social_force_on_robot(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the cumulative modulus of the social force provoked by the agents in the robot.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the cumulative social force and a list of individual social forces for each robot.
-    """
+    # Guard: no pedestrians → force is 0
+    if not _has_agents(agents):
+        return [0.0, [0.0] * len(robot)]
+
     sfm = SFM()
     sf = 0.0
     sf_list = []
@@ -859,16 +685,11 @@ def social_force_on_robot(agents: List[Agents], robot: List[Agent]) -> List[floa
     return [sf, sf_list]
 
 
-# cumulative social work employed in this planner:
-# https://github.com/robotics-upo/social_force_window_planner
 def social_work(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the cumulative social work employed in the planner.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the cumulative social work and a list of individual social work values for each robot.
-    """
+    # Guard: no pedestrians → work is 0
+    if not _has_agents(agents):
+        return [0.0, [0.0] * len(robot)]
+
     sfm = SFM()
     sw = 0.0
     sw_list = []
@@ -879,20 +700,18 @@ def social_work(agents: List[Agents], robot: List[Agent]) -> List[float]:
     return [sw, sw_list]
 
 
-# cumulative obstacle force on the agents
 def obstacle_force_on_agents(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """Computes the cumulative obstacle force on the agents.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the cumulative obstacle force on the agents
-        and a list of individual obstacle forces for each agent.
-    """
+    # Guard: no pedestrians → force is 0
+    if not _has_agents(agents):
+        return [0.0, [0.0] * len(agents)]
+
     sfm = SFM()
     of = 0.0
     of_list = []
     for agts in agents:
+        if len(agts.agents) == 0:
+            of_list.append(0.0)
+            continue
         avg = 0.0
         for a in agts.agents:
             avg += np.linalg.norm(sfm.computeObstacleForce(a))
@@ -902,17 +721,7 @@ def obstacle_force_on_agents(agents: List[Agents], robot: List[Agent]) -> List[f
     return [of, of_list]
 
 
-# cumulative obstacle force on the robot
 def obstacle_force_on_robot(agents: List[Agents], robot: List[Agent]) -> List[float]:
-    """
-    Computes the cumulative obstacle force on the robot.
-    Args:
-        agents (List[Agents]): List of Agents messages containing the agents' states.
-        robot (List[Agent]): List of Agent messages representing the robot's state.
-    Returns:
-        List[float]: A list containing the cumulative obstacle force on the robot
-        and a list of individual obstacle forces for each robot.
-    """
     sfm = SFM()
     of = 0.0
     of_list = []
@@ -938,23 +747,69 @@ def static_obs_collision(agents, robot):
     pass
 
 
-# Evaluation of Socially-Aware Robot Navigation
-# Yuxiang Gao * and Chien-Ming Huang
-# Department of Computer Science, The Johns Hopkins University, Baltimore, MD, United States
+# ---- Custom threshold-based intrusion metrics ----
 
-# TODO:
-# Average Displacement Error --> Trajectory needed
-# Final Displacement Error --> Trajectory needed
-# Asymmetric Dynamic Time Warping --> Trajectory needed
-# Topological Complexity --> Path needed
-# Path irregularity and Path efficiency are similar to the ones in SEAN paper .
-# Personal space and o/p/r-space metrics are similar to the ones in Teaching Robot Navigation Behaviors to Optimal RRT Planners paper.
+def intrusion_ratio_08m(agents: List[Agents], robot: List[Agent]) -> List[float]:
+    """Percentage of timesteps where the robot is closer than 0.8 m
+    (edge-to-edge) to any pedestrian.
+
+    Returns [ratio_percent, per_step_indicator_list].
+    """
+    if not _has_agents(agents):
+        return [0.0, [0] * len(robot)]
+
+    threshold = 0.8
+    intrusion_count = 0
+    step_list = [0] * len(robot)
+
+    for i in range(len(robot)):
+        min_dist = np.inf
+        for agent in agents[i].agents:
+            d = agent_distance(robot[i], agent)
+            min_dist = max(min(min_dist, d), 0.0)
+        if min_dist < threshold:
+            intrusion_count += 1
+            step_list[i] = 1
+
+    ratio = (intrusion_count / len(step_list)) * 100.0 if step_list else 0.0
+    rclpy.logging.get_logger("hunav_evaluator").debug(
+        f"intrusion_ratio_08m: {ratio:.2f}% of timesteps within {threshold} m"
+    )
+    return [ratio, step_list]
+
+
+def intrusion_time_08m(agents: List[Agents], robot: List[Agent]) -> List[float]:
+    """Total time (seconds) the robot spends closer than 0.8 m (edge-to-edge)
+    to any pedestrian.
+
+    Returns [total_seconds, per_step_indicator_list].
+    """
+    if not _has_agents(agents):
+        return [0.0, [0] * len(robot)]
+
+    threshold = 0.8
+    step_list = [0] * len(robot)
+    for i in range(len(robot)):
+        min_dist = np.inf
+        for agent in agents[i].agents:
+            d = agent_distance(robot[i], agent)
+            min_dist = max(min(min_dist, d), 0.0)
+        if min_dist < threshold:
+            step_list[i] = 1
+
+    # Convert step count to seconds using the total duration
+    total_secs = total_time(agents, robot)[0]
+    n_steps = len(robot)
+    intrusion_steps = sum(step_list)
+    intrusion_seconds = (intrusion_steps / n_steps) * total_secs if n_steps > 0 else 0.0
+
+    rclpy.logging.get_logger("hunav_evaluator").debug(
+        f"intrusion_time_08m: {intrusion_seconds:.2f} s within {threshold} m"
+    )
+    return [intrusion_seconds, step_list]
 
 
 metrics = {
-    # N. Perez-Higueras, F. Caballero, and L. Merino, “Teaching Robot Nav-
-    # igation Behaviors to Optimal RRT Planners,” International Journal of
-    # Social Robotics, vol. 10, no. 2, pp. 235–249, 2018.
     "time_to_reach_goal": total_time,
     "path_length": robot_path_length,
     "cumulative_heading_changes": cumulative_heading_changes,
@@ -967,53 +822,23 @@ metrics = {
     "group_intimate_space_intrusions": group_intimate_space_intrusions,
     "group_personal_space_intrusions": group_personal_space_intrusions,
     "group_social_space_intrusions": group_social_space_intrusions,
-    # N. Tsoi, A. Xiang, P. Yu, S. S. Sohn, G. Schwartz, S. Ramesh,
-    # M. Hussein, A. W. Gupta, M. Kapadia, and M. V ́azquez, “Sean 2.0:
-    # Formalizing and generating social situations for robot navigation,”
-    # IEEE Robotics and Automation Letters, vol. 7, no. 4, pp. 11 047–
-    # 11 054, 2022
-    #   - 'Total Path Length' (meters): similar to 'path_length'
-    #   - 'Path Irregularity': (radians): total rotations in the robot's
-    #       traveled path greater than the total rotations in the search-based
-    #       path from the starting pose.
-    #   - 'Path Efficiency': (meters): ratio between robot's traveled path and
-    #       geodesic distance of the search-based path from the starting pose.
-    # true when the robot's final pose is within a specified distance of the goal.
-    # The final distance threshold is easily adjustable by the user, but defaults
-    # to 1.2m.
     "completed": goal_reached,
-    # (meters): the closest the robot passes to the target position.
     "minimum_distance_to_target": minimum_goal_distance,
-    # (meters): distance between the last robot position and the target position.
     "final_distance_to_target": final_goal_distance,
-    #   - 'Robot on Person Personal Distance Violation': number of times a robot
-    # approaches a person within the personal distance of the robot.
-    # Similar to 'personal_space_intrusions'
-    #   - 'Person on Robot Personal Distance Violation': number of times a person
-    # approaches the robot within the personal distance of the robot.
-    #   - 'Intimate Distance Violation': number of times the robot approached within
-    # the intimate distance of a person.
-    #   - 'Person on Robot Intimate Distance Violation': number of times a person
-    # approaches the robot within the intimate distance of the robot.
     "robot_on_person_collision": robot_on_person_collision,
     "person_on_robot_collision": person_on_robot_collision,
     "time_not_moving": time_not_moving,
-    # TODO: 'static_obstacle_collision': static_obs_collision,
-    # number of times the robot collides with a static obstacle.
-    # SocNavBench: A Grounded Simulation Testing Framework for Evaluating Social Navigation
-    # ABHIJAT BISWAS, ALLAN WANG, GUSTAVO SILVERA, AARON STEINFELD, and HENNY AD-MONI, Carnegie Mellon University
     "avg_robot_linear_speed": avg_robot_linear_speed,
     "avg_robot_angular_speed": avg_robot_angular_speed,
     "avg_acceleration": avg_acceleration,
     "avg_overacceleration": avg_overacceleration,
-    # Learning a Group-Aware Policy for Robot Navigation
-    # Kapil Katyal ∗1,2 , Yuxiang Gao ∗2 , Jared Markowitz 1 , Sara Pohland 3 , Corban Rivera 1 , I-Jeng Wang 1 , Chien-Ming Huang 2
     "avg_pedestrian_velocity": avg_pedestrian_velocity,
     "avg_closest_pedestrian_velocity": avg_closest_pedestrian_velocity,
-    # metrics based on Social Force Model employed in different papers
     "social_force_on_agents": social_force_on_agents,
     "social_force_on_robot": social_force_on_robot,
     "social_work": social_work,
     "obstacle_force_on_robot": obstacle_force_on_robot,
     "obstacle_force_on_agents": obstacle_force_on_agents,
+    "intrusion_ratio_08m": intrusion_ratio_08m,
+    "intrusion_time_08m": intrusion_time_08m,
 }
